@@ -37,6 +37,8 @@ export interface UserSettings {
   readonly notifyOnFinish?: boolean | undefined;
   /** Where dsh is, when it is not on PATH: the executable, or apps/cli/lib/bin.js. */
   readonly dshCommand?: string | undefined;
+  readonly codexCommand?: string | undefined;
+  readonly claudeCommand?: string | undefined;
   /** The window's language. Absent follows the system. */
   readonly language?: "zh" | "en" | undefined;
   /** Light or dark. Absent (or "system") follows the system. */

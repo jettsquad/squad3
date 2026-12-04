@@ -105,6 +105,8 @@ const settings = z
     distilConnectionId: z.string().optional(),
     notifyOnFinish: z.boolean().optional(),
     dshCommand: z.string().optional(),
+    codexCommand: z.string().optional(),
+    claudeCommand: z.string().optional(),
     language: z.enum(["zh", "en"]).optional(),
     theme: z.enum(["system", "light", "dark"]).optional(),
     /** How big everything in the window is drawn, 1 being normal. */
@@ -431,6 +433,7 @@ export const methods = {
     input: z.object({}).strict(),
     output: z.object({
       backends: z.array(z.object({ backend: z.string(), found: z.boolean(), detail: z.string() })),
+      requiredLocalBackends: z.array(backend),
       lock: z.boolean(),
       teams: z.number(),
       problems: z.array(z.string()),
@@ -836,6 +839,18 @@ export const methods = {
   },
   /** The CLIs seats run on: installed and newest versions, and how this machine would upgrade each. */
   "tools.list": { input: z.object({}).strict(), output: z.object({ tools: z.array(toolStatus) }) },
+  "tools.probe": {
+    input: z.object({ tool: backendTool }).strict(),
+    output: z.object({
+      tool: backendTool,
+      path: z.string().optional(),
+      runtime: z.string().optional(),
+      version: z.string().optional(),
+      problem: z.string().optional(),
+    }),
+  },
+  "tools.choosePath": { input: z.object({ tool: backendTool }).strict(), output: settings },
+  "tools.resetPath": { input: z.object({ tool: backendTool }).strict(), output: settings },
   /** Upgrade one, then prove it still runs. Only the tool is chosen here; the command comes from a closed table. */
   "tools.upgrade": {
     input: z.object({ tool: backendTool }).strict(),
@@ -906,7 +921,7 @@ export const methods = {
     output: settings,
   },
   "settings.save": {
-    input: settings,
+    input: settings.omit({ codexCommand: true, claudeCommand: true, dshCommand: true }).strict(),
     output: settings,
   },
   /**

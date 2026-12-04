@@ -8,9 +8,81 @@ import {
   CommandNotFoundError,
   plainWrapperTarget,
   resolveCommand,
+  resolveHarnessCommand,
   shimTarget,
   type CommandHost,
 } from "../src/main/seat-runtime/command.ts";
+
+describe("local harness discovery", () => {
+  const dshScript = "/Users/test user/harness/apps/cli/lib/bin.js";
+  const dshLink = "/Users/test user/.local/bin/dsh";
+  const codexScript = "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js";
+  const files = new Set([dshLink, "/opt/homebrew/bin/codex", "/opt/homebrew/bin/node", "/Users/test user/.local/bin/claude"]);
+  const desktop: CommandHost = {
+    platform: "darwin",
+    env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+    exists: (path) => files.has(path),
+    readText: () => "",
+    execPath: "/Applications/Squad.app/Contents/MacOS/Squad",
+    realpath: (path) => (path === dshLink ? dshScript : path === "/opt/homebrew/bin/codex" ? codexScript : path),
+  };
+
+  it("finds all three desktop harnesses and the Node behind script-based launchers", () => {
+    expect(resolveHarnessCommand("dsh", desktop, "/Users/test user")).toMatchObject({
+      file: "/opt/homebrew/bin/node",
+      prefixArgs: [dshScript],
+    });
+    expect(resolveHarnessCommand("codex", desktop, "/Users/test user")).toMatchObject({
+      file: "/opt/homebrew/bin/node",
+      prefixArgs: [codexScript],
+    });
+    expect(resolveHarnessCommand("claude", desktop, "/Users/test user").file).toBe("/Users/test user/.local/bin/claude");
+  });
+
+  it("honors explicit paths, then PATH, and rediscovers when an automatic candidate disappears", () => {
+    const managed = new Set([...files, "/custom/bin/claude", "/manual path/claude"]);
+    const custom = {
+      ...desktop,
+      env: { PATH: "/custom/bin:/usr/bin" },
+      exists: (path: string) => managed.has(path),
+    };
+    expect(resolveHarnessCommand("claude", custom, "/Users/test user", "/manual path/claude").file).toBe(
+      "/manual path/claude",
+    );
+    expect(() => resolveHarnessCommand("claude", custom, "/Users/test user", "/missing/claude")).toThrow(
+      "/missing/claude",
+    );
+    expect(resolveHarnessCommand("claude", custom, "/Users/test user").file).toBe("/custom/bin/claude");
+    managed.delete("/custom/bin/claude");
+    expect(resolveHarnessCommand("claude", custom, "/Users/test user").file).toBe("/Users/test user/.local/bin/claude");
+    expect(() => resolveCommand("node", desktop)).toThrow(CommandNotFoundError);
+  });
+
+  it("skips non-executable automatic candidates and gives extensionless launchers a usable Node PATH", () => {
+    const extensionless = "/custom/bin/dsh";
+    const nonExecutable = "/broken/bin/dsh";
+    const candidate = {
+      ...desktop,
+      env: { PATH: "/broken/bin:/custom/bin:/usr/bin" },
+      exists: (path: string) => files.has(path) || path === extensionless || path === nonExecutable,
+      canExecute: (path: string) => path !== nonExecutable,
+    };
+    const resolved = resolveHarnessCommand("dsh", candidate, "/Users/test user");
+    expect(resolved.file).toBe(extensionless);
+    expect(resolved.env?.["PATH"]).toContain("/opt/homebrew/bin");
+    expect(() => resolveHarnessCommand("dsh", candidate, "/Users/test user", nonExecutable)).toThrow(nonExecutable);
+  });
+
+  it("still accepts a named SQUAD_DSH_BIN launcher from PATH", () => {
+    const launcher = "/custom/bin/alternate-dsh";
+    const customized = {
+      ...desktop,
+      env: { PATH: "/custom/bin", SQUAD_DSH_BIN: "alternate-dsh" },
+      exists: (path: string) => path === launcher,
+    };
+    expect(resolveHarnessCommand("dsh", customized, "/Users/test user").file).toBe(launcher);
+  });
+});
 
 const CLAUDE_CMD = `@ECHO off
 GOTO start
@@ -71,6 +143,17 @@ describe("shimTarget", () => {
 });
 
 describe("resolveCommand on Windows", () => {
+  it("lets automatic harness discovery skip a stale wrapper without overriding a manual choice", () => {
+    const windows = host({
+      "C:\\nodejs\\claude.cmd": CLAUDE_CMD,
+      "H:\\cli\\claude.exe": "",
+    });
+    expect(resolveHarnessCommand("claude", windows, "C:\\Users\\User").file).toBe("H:\\cli\\claude.exe");
+    expect(() => resolveHarnessCommand("claude", windows, "C:\\Users\\User", "C:\\nodejs\\claude.cmd")).toThrow(
+      "找不到它真正要运行的程序",
+    );
+  });
+
   it("runs claude's exe directly, with no shell in between", () => {
     const resolved = resolveCommand(
       "claude",

@@ -19,7 +19,7 @@
  * running. Nothing here takes a command from a request — the only input a
  * caller supplies is WHICH tool, and every argv is built from a closed table.
  */
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -229,6 +229,7 @@ export function programOf(command: ResolvedCommand): string {
 interface Ran {
   readonly ok: boolean;
   readonly output: string;
+  readonly timedOut?: boolean;
 }
 
 /** Run one command to the end, no shell, the whole tree stopped on timeout. */
@@ -242,18 +243,27 @@ async function run(command: ResolvedCommand, args: readonly string[], timeoutMs:
     maxStdout: 8 * 1024 * 1024,
     maxStderr: 1024 * 1024,
   });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    child.terminate();
-  }, timeoutMs);
+  const output = () => `${child.stdout.value}${child.stderr.value}`.trim();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<Ran>((resolve) => {
+    timer = setTimeout(() => {
+      child.terminate();
+      resolve({
+        ok: false,
+        output: `${output()}\n（${Math.round(timeoutMs / 1000)} 秒没结束，已中止）`.trim(),
+        timedOut: true,
+      });
+    }, timeoutMs);
+  });
   try {
-    const exit = await child.done;
-    const output = `${child.stdout.value}${child.stderr.value}`.trim();
-    if (exit.spawnError !== undefined) return { ok: false, output: `${exit.spawnError}\n${output}`.trim() };
-    if (timedOut)
-      return { ok: false, output: `${output}\n（${Math.round(timeoutMs / 1000)} 秒没结束，已中止）`.trim() };
-    return { ok: exit.exitCode === 0, output };
+    return await Promise.race([
+      deadline,
+      child.done.then((exit): Ran =>
+        exit.spawnError === undefined
+          ? { ok: exit.exitCode === 0, output: output() }
+          : { ok: false, output: `${exit.spawnError}\n${output()}`.trim() },
+      ),
+    ]);
   } finally {
     clearTimeout(timer);
   }
@@ -266,11 +276,38 @@ export interface ToolHost {
   readonly resolve: (name: string) => ResolvedCommand;
   /** The registry; injectable for tests. */
   readonly fetch?: typeof fetch;
+  readonly probeTimeoutMs?: number;
 }
 
 export interface BackendTools {
+  probe(tool: BackendTool, locate?: ToolHost["locate"]): Promise<HarnessCheck>;
   inspect(tool: BackendTool): Promise<ToolStatus>;
   upgrade(tool: BackendTool): Promise<UpgradeReport>;
+}
+
+interface HarnessCheck {
+  readonly tool: BackendTool;
+  readonly path?: string;
+  readonly runtime?: string;
+  readonly version?: string;
+  readonly problem?: string;
+}
+
+export function createHarnessPreflight(dataDir: string, probe: (tool: BackendTool) => Promise<unknown>) {
+  const directory = join(dataDir, "library");
+  const marker = join(directory, "harness-preflight-v1");
+  let pending: Promise<void> | undefined;
+  return (): Promise<void> => {
+    if (existsSync(marker)) return Promise.resolve();
+    pending ??= (async () => {
+      await Promise.all(BACKEND_TOOLS.map((tool) => probe(tool)));
+      await mkdir(directory, { recursive: true });
+      await writeFile(marker, "", { mode: 0o600 });
+    })().finally(() => {
+      pending = undefined;
+    });
+    return pending;
+  };
 }
 
 export function createBackendTools(host: ToolHost): BackendTools {
@@ -318,6 +355,32 @@ export function createBackendTools(host: ToolHost): BackendTools {
   let upgrading = false;
 
   return {
+    probe: async (tool, locate = host.locate) => {
+      let command: ResolvedCommand;
+      try {
+        command = locate(tool);
+      } catch (error) {
+        return { tool, problem: error instanceof Error ? error.message : String(error) };
+      }
+      const path = programOf(command);
+      const runtime = path === command.file ? undefined : command.file;
+      const result = await run(command, ["--version"], host.probeTimeoutMs ?? 5_000);
+      const version = result.ok ? parseVersion(result.output) : undefined;
+      const missingNode =
+        command.env?.["ELECTRON_RUN_AS_NODE"] === "1" ||
+        /(?:^|\/)env:.*\bnode\b.*(?:not found|no such file)/im.test(result.output);
+      const problem = result.timedOut
+        ? "运行 --version 超时。请检查此命令能否在本机启动。"
+        : missingNode
+          ? "此工具需要可用的 Node 运行时。请检查 Node 安装。"
+          : "已找到命令，但无法通过 --version 验证它能正常启动。";
+      return {
+        tool,
+        path,
+        ...(runtime === undefined ? {} : { runtime }),
+        ...(version === undefined ? { problem } : { version }),
+      };
+    },
     inspect: async (tool) => {
       const command = locate(tool);
       const resolvedPath = command === undefined ? undefined : await resolvedPathOf(command);

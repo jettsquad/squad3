@@ -11,6 +11,10 @@ Squad 3 是独立的桌面应用。Squad 自己当宿主，Claude Code、Codex�
 - [功能对齐清单](docs/parity.md)：2.x 的每项功能在 3 里的对应，也是验收清单
 - `docs/squad2-reference/`：2.x 设计文档的副本（不进 git，原件在 2.x 仓库）
 
+## 本机 Harness
+
+Squad 自动查找 Codex、Claude Code 和 DeepSeek Harness（dsh），包括 Finder 启动时未加入 `PATH` 的常见安装目录。新建或编辑本地 Agent/连接时会检查对应工具是否能启动；在「设置 → 本机 Harness」可以查版本、选择指定文件或恢复自动查找。此检查不会安装工具或发出模型请求。
+
 ## 开发
 
 需要 Node ≥ 22.12 与 npm。

@@ -7,9 +7,14 @@
  * 三个 CLI 的 --version 各说各的；预发布版本的先后；以及 dsh 不能照着另外两个
  * 的办法升。
  */
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
   compareVersions,
+  createBackendTools,
+  createHarnessPreflight,
   describeTool,
   installMethodOf,
   newestDshTag,
@@ -18,6 +23,54 @@ import {
   upgradeArgv,
   programOf,
 } from "../src/main/extras/backend-tools.ts";
+
+describe("local harness preflight", () => {
+  it("checks only the requested CLI without contacting the registry", async () => {
+    const locate = vi.fn(() => ({ file: process.execPath, prefixArgs: [] }));
+    const fetch = vi.fn();
+    const tools = createBackendTools({ locate, resolve: locate, fetch });
+    expect(await tools.probe("dsh")).toEqual({
+      tool: "dsh",
+      path: process.execPath,
+      version: process.versions.node,
+    });
+    expect(locate.mock.calls).toEqual([["dsh"]]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the error from the seat locator", async () => {
+    const locate = () => {
+      throw new Error("找不到命令「/invalid/dsh」。");
+    };
+    const tools = createBackendTools({ locate, resolve: locate });
+    expect(await tools.probe("dsh")).toEqual({ tool: "dsh", problem: "找不到命令「/invalid/dsh」。" });
+  });
+
+  it("returns a timeout even when a descendant keeps the launcher's pipes open", async () => {
+    const launcher = `
+      const { spawn } = require("node:child_process");
+      spawn(process.execPath, ["-e", "setTimeout(() => {}, 2500)"], { stdio: "inherit" }).unref();
+    `;
+    const locate = () => ({ file: process.execPath, prefixArgs: ["-e", launcher, "--"] });
+    const tools = createBackendTools({ locate, resolve: locate, probeTimeoutMs: 200 });
+    const started = Date.now();
+    expect(await tools.probe("dsh")).toMatchObject({ problem: expect.stringContaining("超时") });
+    expect(Date.now() - started).toBeLessThan(1800);
+  });
+
+  it("checks all CLI tools once per data directory, including after restart", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "squad-preflight-"));
+    try {
+      const probe = vi.fn(async () => undefined);
+      const startup = createHarnessPreflight(directory, probe);
+      await Promise.all([startup(), startup()]);
+      await createHarnessPreflight(directory, probe)();
+      expect(probe.mock.calls).toEqual([["claude-code"], ["codex"], ["dsh"]]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 const CODEX = "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js";
 const CLAUDE = "/Users/me/.local/share/claude/versions/2.1.294";

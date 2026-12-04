@@ -27,6 +27,7 @@ import { BACKEND_LABELS, libraryChanged, numberOrUndefined, useLibrary } from ".
 import { t } from "./locale.ts";
 import { VoicePicker } from "./Voice.tsx";
 import { BackendTools } from "./BackendTools.tsx";
+import { HarnessCheck } from "./HarnessCheck.tsx";
 
 /**
  * The colours a seat can wear. Ten, because six ran out — a team of seven had
@@ -152,6 +153,7 @@ const WEB_NOTE: Readonly<Record<string, string>> = {
 export function AgentsPage(): JSX.Element {
   const { library, error: loadError } = useLibrary();
   const [draft, setDraft] = useState<Draft>(blank);
+  const [backendSelected, setBackendSelected] = useState(false);
   /**
    * Per-agent test reports. `"running"` is its own state, not a spinner over
    * a stale report — a person who clicks 测试 on an agent they just edited
@@ -228,6 +230,7 @@ export function AgentsPage(): JSX.Element {
     // The agent WAS saved; a team mid-round keeps its old copy until the next save.
     setRefused(done.refused);
     setDraft(blank());
+    setBackendSelected(false);
   };
 
   const test = (agent: AgentWire): void => {
@@ -296,6 +299,7 @@ export function AgentsPage(): JSX.Element {
             <select
               aria-label={t("本机 Harness")}
               value={draft.backend}
+              onFocus={() => setBackendSelected(true)}
               onChange={(event) => {
                 const backend = event.target.value as AgentBackend;
                 set({
@@ -361,6 +365,8 @@ export function AgentsPage(): JSX.Element {
           </select>
           <p className="muted">{t("在连接库添加或修改 API 与云端 Agent 来源。")}</p>
           {pairingProblem !== undefined && <p className="notice inline">{pairingProblem}</p>}
+          {(editingExisting || backendSelected || draft.displayName.trim() !== "") &&
+            selectedConnection?.source !== "octopus" && <HarnessCheck key={draft.backend} tool={draft.backend} />}
 
           <div className="section-title">{t("上限")}</div>
           <div className="seat-row">
@@ -512,6 +518,7 @@ export function AgentsPage(): JSX.Element {
               type="button"
               onClick={() => {
                 setDraft(blank());
+                setBackendSelected(false);
               }}
             >
               {t("清空")}

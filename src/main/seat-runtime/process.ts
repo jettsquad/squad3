@@ -91,8 +91,10 @@ const DEFAULT_MAX_STDERR = 256 * 1024;
 
 export function killTree(child: ChildProcess): void {
   const pid = child.pid;
-  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (pid === undefined) return;
+  const running = child.exitCode === null && child.signalCode === null;
   if (process.platform === "win32") {
+    if (!running) return;
     // Detached and unwaited: taskkill's own exit says nothing we act on, and
     // `done` reports what actually happened to the child.
     const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
@@ -102,7 +104,8 @@ export function killTree(child: ChildProcess): void {
   try {
     process.kill(-pid, "SIGTERM");
   } catch {
-    child.kill("SIGTERM");
+    if (running) child.kill("SIGTERM");
+    else return;
   }
   const hard = setTimeout(() => {
     try {
@@ -112,7 +115,7 @@ export function killTree(child: ChildProcess): void {
     }
   }, 5_000);
   hard.unref();
-  child.once("exit", () => clearTimeout(hard));
+  child.once("close", () => clearTimeout(hard));
 }
 
 export function startChild(spec: ChildSpec): RunningChild {

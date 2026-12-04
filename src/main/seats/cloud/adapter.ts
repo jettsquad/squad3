@@ -167,6 +167,8 @@ export function cloudSshArgs(
   if (problems.length > 0) throw new Error(problems.map((p) => p.detail).join("\n"));
   const c = connection.cloud;
   if (c === undefined) throw new Error("没有云端连接配置。");
+  // OpenSSH parses -o values as config, even when passed as one argv entry.
+  const knownHostsPath = c.knownHostsFile.replace(/[\\"]/g, "\\$&");
   return [
     "-T",
     "-i",
@@ -183,7 +185,7 @@ export function cloudSshArgs(
       ? []
       : ["-F", "none", "-o", "GlobalKnownHostsFile=none", "-o", "HostKeyAlgorithms=ssh-ed25519"]),
     "-o",
-    `UserKnownHostsFile=${c.knownHostsFile}`,
+    `UserKnownHostsFile="${knownHostsPath}"`,
     "-o",
     "ConnectTimeout=10",
     "-o",

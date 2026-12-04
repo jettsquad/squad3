@@ -40,6 +40,7 @@ import {
   BACKEND_TOOLS,
   bannerFor,
   createBackendTools,
+  createHarnessPreflight,
   quietBanner,
   type Banner,
   type VoiceConnection,
@@ -115,6 +116,7 @@ export interface AppEnvironment {
   readonly approveComputer?: ((app: string, seatName: string) => Promise<boolean>) | undefined;
   /** The system file dialog, several at once. Empty when the person cancels. */
   readonly pickFiles: () => Promise<readonly string[]>;
+  readonly pickHarnessFile?: () => Promise<string | null>;
   /** Open a validated project file with the operating system's default app. */
   readonly openPath?: ((path: string) => Promise<string>) | undefined;
   readonly push: (
@@ -143,6 +145,7 @@ export interface AppEnvironment {
 
 export interface Composed {
   readonly handlers: Handlers;
+  readonly checkHarnessesOnFirstStart: () => Promise<void>;
   readonly table: Table;
   /**
    * One picture the window asked to show. Only image files, only inside some
@@ -176,11 +179,12 @@ export function compose(env: AppEnvironment): Composed {
   const store = createStore(env.dataDir);
   const vault = createVault({ dataDir: env.dataDir, cipher: env.cipher });
   const library = createLibrary({ dataDir: env.dataDir, vault });
+  const harnessSettings = { codex: "codexCommand", "claude-code": "claudeCommand", dsh: "dshCommand" } as const;
   const seats = createSeats({
     stateDir: join(env.dataDir, "seats"),
     approveComputer: env.approveComputer,
     // Read at each start: a path fixed in 「设置」 reaches the next turn.
-    dshCommand: () => library.settings.get().dshCommand,
+    harnessPath: (name) => library.settings.get()[harnessSettings[name === "claude" ? "claude-code" : name]],
   });
   /** Looked up at each turn's start, key resolved: an edited model or a rotated key reaches the very next turn. */
   const resolveConnection = (connectionId: string, harness?: ConnectionBackend): ResolvedConnection => {
@@ -195,6 +199,7 @@ export function compose(env: AppEnvironment): Composed {
     },
   });
   const checkAgent = createAgentCheck({ seats, library });
+  const resolveAutomatic = liveCommandResolver();
   // The same command a seat of that backend would run — dsh from settings —
   // so the version shown is the version a round uses.
   const backendTools = createBackendTools({
@@ -204,7 +209,7 @@ export function compose(env: AppEnvironment): Composed {
       if (adapter.locate === undefined) throw new Error(`${tool} 的适配器说不出它跑的是哪个命令。`);
       return adapter.locate();
     },
-    resolve: liveCommandResolver(),
+    resolve: resolveAutomatic,
   });
   const criteriaFolder = (): string => {
     const chosen = (library.settings.get().criteriaFolder ?? "").trim();
@@ -422,6 +427,16 @@ export function compose(env: AppEnvironment): Composed {
     },
     "app.startup": async () => {
       const listed = built.list();
+      const requiredLocalBackends = new Set(
+        listed.teams.flatMap((team) =>
+          team.seats
+            .filter(
+              (seat) =>
+                seat.connectionId === undefined || library.connections.get(seat.connectionId)?.source === "local",
+            )
+            .map((seat) => seat.backend),
+        ),
+      );
       return {
         // Where a seat would look — the adapter's own `locate`, dsh from
         // settings — so 「找到了」 here means a round would find it too.
@@ -436,6 +451,7 @@ export function compose(env: AppEnvironment): Composed {
             return { backend, found: false, detail: error instanceof Error ? error.message : String(error) };
           }
         }),
+        requiredLocalBackends: [...requiredLocalBackends],
         // Held, or this process would have quit before getting here (index.ts).
         lock: true,
         teams: listed.teams.length,
@@ -599,6 +615,13 @@ export function compose(env: AppEnvironment): Composed {
       tools: await Promise.all(BACKEND_TOOLS.map((tool) => backendTools.inspect(tool))),
     }),
     "tools.upgrade": async ({ tool }) => backendTools.upgrade(tool),
+    "tools.probe": async ({ tool }) => backendTools.probe(tool),
+    "tools.choosePath": async ({ tool }) => {
+      if (env.pickHarnessFile === undefined) throw new Error("当前环境不支持选择本机工具。");
+      const path = await env.pickHarnessFile();
+      return path === null ? library.settings.get() : library.settings.save({ [harnessSettings[tool]]: path });
+    },
+    "tools.resetPath": async ({ tool }) => library.settings.save({ [harnessSettings[tool]]: "" }),
     "voice.speak": async ({ text, voiceId }) => {
       const chosen = library.settings.get();
       const audio = await speak(voiceConnection(chosen.speechConnectionId, "朗读"), {
@@ -1023,6 +1046,9 @@ export function compose(env: AppEnvironment): Composed {
   };
   return {
     handlers,
+    checkHarnessesOnFirstStart: createHarnessPreflight(env.dataDir, (tool) =>
+      backendTools.probe(tool, (selected) => resolveAutomatic(selected === "claude-code" ? "claude" : selected)),
+    ),
     table: built,
     readMedia: readTeamMedia,
     stopEveryTeam,

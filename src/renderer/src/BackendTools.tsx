@@ -9,7 +9,7 @@
  * supported」 about a model the same account can use from a newer one, and
  * nothing in that message says "upgrade".
  */
-import { useEffect, useState, type JSX } from "react";
+import { useState, type JSX } from "react";
 import type { MethodOutput } from "../../shared/wire.ts";
 import { call, useAction } from "./api.ts";
 import { t } from "./locale.ts";
@@ -34,12 +34,6 @@ export function BackendTools(): JSX.Element {
   const refresh = (): void => {
     void check.run(async () => setTools((await call("tools.list", {})).tools));
   };
-  // Once, when the page opens. Not polled: each look costs three process
-  // spawns and three lookups, and a version does not change while you watch.
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const run = (tool: BackendTool): void => {
     setConfirming(undefined);

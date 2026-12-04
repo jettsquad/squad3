@@ -207,6 +207,21 @@ describe("cloud sources", () => {
     ).toBeGreaterThan(0);
     expect(cloudSshArgs(s.connection)).toContain("StrictHostKeyChecking=yes");
   });
+  it.each([
+    [
+      "/Users/test/Library/Application Support/Squad/known_hosts",
+      '"/Users/test/Library/Application Support/Squad/known_hosts"',
+    ],
+    ["C:\\Users\\Jane Doe\\known_hosts", '"C:\\\\Users\\\\Jane Doe\\\\known_hosts"'],
+    ['/tmp/folder "name"/known_hosts', '"/tmp/folder \\"name\\"/known_hosts"'],
+  ])("passes %s as one OpenSSH known-hosts path", (knownHostsFile, quotedPath) => {
+    const { connection } = setup();
+    const args = cloudSshArgs({
+      ...connection,
+      cloud: { ...connection.cloud!, knownHostsFile },
+    });
+    expect(args).toContain("UserKnownHostsFile=" + quotedPath);
+  });
   it("stores remote profiles without deriving or resolving a local model key", () => {
     const s = setup();
     const vault = createVault({

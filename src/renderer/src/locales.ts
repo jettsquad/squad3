@@ -9,6 +9,8 @@ export const EN: Readonly<Record<string, string>> = {
   "发现新版本 {version}，下载 DMG 后可手动安装。": "Version {version} is available. Download the DMG to install it.",
   "下载 macOS 更新": "Download macOS update",
   "检查后可下载适合此 Mac 的安装包。": "Check for and download an installer for this Mac.",
+  "可在线下载，也可选择本机的 Squad DMG；校验后确认退出并安装。":
+    "Download online or choose a local Squad DMG, then confirm to quit and install after verification.",
   "云端 Agent": "Cloud Agent",
   "本机 Harness": "Local harness",
   "Agent 运行状态": "Agent activity",
@@ -840,4 +842,12 @@ export const EN: Readonly<Record<string, string>> = {
   "从 Squad 2.x 导入": "Import from Squad 2.x",
   "用过 Squad 2.x？": "Used Squad 2.x?",
   "把那边的团队和 Agent 导入过来": "Bring its teams and agents over",
+  "正在检查本机工具…": "Checking the local tool…",
+  本机工具未就绪: "Local tool is not ready",
+  "本机工具可用 · {version}": "Local tool ready · {version}",
+  重新检测: "Check again",
+  "运行时：{path}": "Runtime: {path}",
+  "可在设置中的「本机 Harness」指定路径。": "Set the path under Settings → Local harnesses.",
+  选择路径: "Choose path",
+  恢复自动查找: "Restore automatic detection",
 };

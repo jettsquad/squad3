@@ -22,7 +22,6 @@ it("reuses a managed connection at startup and creates only one built-in agent",
       connectionId: "existing-cloud",
       displayName: "Existing",
       authMode: "api-key",
-      backend: "codex",
       source: "octopus",
       cloud: {
         host: "example.com",
@@ -42,6 +41,17 @@ it("reuses a managed connection at startup and creates only one built-in agent",
     expect((await app.handlers["agents.list"]({})).agents).toMatchObject([
       { templateId: "squad-cloud-minimax-default", connectionId: connection.connectionId },
     ]);
+    expect(
+      await dispatch("teams.create", {
+        displayName: "Cloud-only team",
+        projectFolder: dataDir,
+        members: [{ templateId: "squad-cloud-minimax-default" }],
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await dispatch("app.startup", {})).toMatchObject({
+      ok: true,
+      value: { teams: 1, requiredLocalBackends: [] },
+    });
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

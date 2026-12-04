@@ -13,6 +13,7 @@
 import { useEffect, useState, type JSX } from "react";
 import { call, useAction } from "./api.ts";
 import { ImportPanel } from "./ImportPanel.tsx";
+import { HarnessSettings } from "./HarnessCheck.tsx";
 import { libraryChanged, useLibrary } from "./library.ts";
 import { systemLanguage, t } from "./locale.ts";
 import { openPage } from "./Voice.tsx";
@@ -39,7 +40,6 @@ export function SettingsPage(): JSX.Element {
   const saved = library?.settings;
   const connections = library?.connections ?? [];
   const [name, setName] = useState("");
-  const [dsh, setDsh] = useState("");
   const [folder, setFolder] = useState("");
   const [model, setModel] = useState("");
   const [info, setInfo] = useState<{ version: string; dataDir: string; platform: string } | undefined>(undefined);
@@ -50,9 +50,6 @@ export function SettingsPage(): JSX.Element {
   useEffect(() => {
     setName(saved?.hostDisplayName ?? "");
   }, [saved?.hostDisplayName]);
-  useEffect(() => {
-    setDsh(saved?.dshCommand ?? "");
-  }, [saved?.dshCommand]);
   useEffect(() => {
     setFolder(saved?.criteriaFolder ?? "");
   }, [saved?.criteriaFolder]);
@@ -120,7 +117,6 @@ export function SettingsPage(): JSX.Element {
 
   const save = async (patch: {
     hostDisplayName?: string;
-    dshCommand?: string;
     language?: "zh" | "en";
     theme?: "system" | "light" | "dark";
     fontScale?: number;
@@ -220,26 +216,7 @@ export function SettingsPage(): JSX.Element {
         {/* Said where the change is made: renaming does not rewrite history. */}
         <p className="muted">{t("新建团队时会用这个名字。已经存在的团队保持原样——改名不会重写已经记录下来的发言。")}</p>
 
-        <div className="section-title">{t("dsh 在哪")}</div>
-        <div className="row-gap">
-          <input
-            value={dsh}
-            placeholder={t("留空就在 PATH 上找 dsh")}
-            onChange={(event) => setDsh(event.target.value)}
-          />
-          <button
-            type="button"
-            disabled={dsh.trim() === (saved?.dshCommand ?? "") || action.busy}
-            onClick={() => void save({ dshCommand: dsh.trim() })}
-          >
-            {t("保存")}
-          </button>
-        </div>
-        <p className="muted">
-          {t(
-            "dsh 的可执行文件，或者 DeepSeek Harness 的 apps\\cli\\lib\\bin.js。用 node 跑 dsh 的人通常没把它链到 PATH 上，这里填上就行。每个 dsh 席位开跑时读它，改了下一轮就生效；到 Agent 库里点「测试」可以确认找得到。",
-          )}
-        </p>
+        {saved !== undefined && <HarnessSettings paths={saved} />}
 
         <div className="section-title">{t("完成提醒")}</div>
         <label className="check">
@@ -357,7 +334,7 @@ export function SettingsPage(): JSX.Element {
           <>
             <div className="section-title">{t("软件更新")}</div>
             <div className="row-gap">
-              {info.platform === "win32" && (
+              {(info.platform === "win32" || info.platform === "darwin") && (
                 <button
                   type="button"
                   disabled={["checking", "available", "downloading"].includes(update.state)}
@@ -410,7 +387,7 @@ export function SettingsPage(): JSX.Element {
             </div>
             <p className="muted">
               {info.platform === "darwin"
-                ? t("检查后可下载适合此 Mac 的安装包。")
+                ? t("可在线下载，也可选择本机的 Squad DMG；校验后确认退出并安装。")
                 : t("可在线检查，也可选择本机已有的更新包；本地包校验后直接用于安装，不上传或从互联网重下。")}
             </p>
 

@@ -1,8 +1,10 @@
 /**
  * seats — the adapters, one per backend, behind one interface.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { refusedRun, resolveCommand, type CommandHost, type ResolvedCommand } from "../seat-runtime/index.ts";
+import { isHarnessCommand, resolveHarnessCommand, type HarnessCommand } from "../seat-runtime/command.ts";
 import { createClaudeCodeAdapter } from "./claude-code/adapter.ts";
 import { createCodexAdapter } from "./codex/adapter.ts";
 import { createDshAdapter } from "./dsh/adapter.ts";
@@ -21,7 +23,9 @@ export interface Seats {
 }
 
 /** Commands are resolved against the live environment at each start, so a CLI installed while Squad runs is found. */
-export function liveCommandResolver(): (name: string) => ResolvedCommand {
+export function liveCommandResolver(
+  override?: (name: HarnessCommand) => string | undefined,
+): (name: string) => ResolvedCommand {
   const host = (): CommandHost => ({
     platform: process.platform,
     env: process.env,
@@ -29,7 +33,34 @@ export function liveCommandResolver(): (name: string) => ResolvedCommand {
     readText: (path) => readFileSync(path, "utf8"),
     execPath: process.execPath,
   });
-  return (name) => resolveCommand(name, host());
+  return (name) => {
+    const current = host();
+    if (!isHarnessCommand(name)) return resolveCommand(name, current);
+    return resolveHarnessCommand(
+      name,
+      {
+        ...current,
+        exists: (path) => {
+          try {
+            return statSync(path).isFile();
+          } catch {
+            return false;
+          }
+        },
+        realpath: realpathSync,
+        canExecute: (path) => {
+          try {
+            accessSync(path, constants.X_OK);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      },
+      homedir(),
+      override?.(name),
+    );
+  };
 }
 
 export interface SeatsOptions {
@@ -38,15 +69,26 @@ export interface SeatsOptions {
   readonly resolve?: (name: string) => ResolvedCommand;
   /** The dsh path from settings, read at each start. */
   readonly dshCommand?: () => string | undefined;
+  readonly harnessPath?: (name: HarnessCommand) => string | undefined;
   readonly approveComputer?: ComputerApproval | undefined;
 }
 
 export function createSeats(options: SeatsOptions) {
-  const resolve = options.resolve ?? liveCommandResolver();
+  const resolve =
+    options.resolve ??
+    liveCommandResolver((name) => options.harnessPath?.(name) ?? (name === "dsh" ? options.dshCommand?.() : undefined));
   const adapters = new Map<string, SeatAdapter>([
     ["claude-code", createClaudeCodeAdapter(resolve, options.stateDir)],
     ["codex", createCodexAdapter(resolve)],
-    ["dsh", createDshAdapter({ resolve, stateDir: options.stateDir, configuredCommand: options.dshCommand })],
+    [
+      "dsh",
+      createDshAdapter({
+        resolve,
+        stateDir: options.stateDir,
+        configuredCommand: options.resolve === undefined ? undefined : options.dshCommand,
+        binVariable: options.resolve === undefined ? false : undefined,
+      }),
+    ],
   ]);
   const active = new Set<string>();
   let activating: Promise<SeatConnection> | undefined;

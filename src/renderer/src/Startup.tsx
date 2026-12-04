@@ -10,17 +10,14 @@
  * is exactly what it must not be on the day something is not.
  */
 import { useEffect, useState, type JSX } from "react";
-import type { MethodOutput, TeamSummary } from "../../shared/wire.ts";
+import type { MethodOutput } from "../../shared/wire.ts";
 import { call } from "./api.ts";
 import { BACKEND_LABELS } from "./library.ts";
 import { t } from "./locale.ts";
 
 type Found = MethodOutput<"app.startup">;
 
-export function Startup(props: {
-  readonly teams: readonly TeamSummary[];
-  readonly ready: boolean;
-}): JSX.Element | null {
+export function Startup(props: { readonly ready: boolean }): JSX.Element | null {
   const [found, setFound] = useState<Found | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [dismissed, setDismissed] = useState(false);
@@ -31,7 +28,7 @@ export function Startup(props: {
     );
   }, []);
 
-  const needed = new Set<string>(props.teams.flatMap((team) => team.seats.map((seat) => seat.backend)));
+  const needed = new Set<string>(found?.requiredLocalBackends);
   const blocking =
     found === undefined
       ? []

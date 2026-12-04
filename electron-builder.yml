@@ -8,6 +8,7 @@
 
 appId: com.squad.desktop
 productName: Squad
+afterPack: build/mac-update.cjs
 copyright: Copyright © 2026 jettsquad
 
 directories:

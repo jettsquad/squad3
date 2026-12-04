@@ -31,6 +31,12 @@ import { EVENT_CHANNEL, INVOKE_CHANNEL } from "../shared/wire.ts";
 import { compose } from "./compose.ts";
 import { createDispatcher } from "./ipc/index.ts";
 import { checkMacRelease, prepareLocalUpdate, type LocalUpdateFeed } from "./updates/index.ts";
+import {
+  launchMacReplacement,
+  macStartupAcknowledgement,
+  prepareMacLocalUpdate,
+  type PreparedMacUpdate,
+} from "./updates/mac-local.ts";
 import { homedir } from "node:os";
 import { activateDataDirectory, scheduleDataMove } from "./data-directory.ts";
 
@@ -42,7 +48,8 @@ let updateBusy = false;
 let macUpdateUrl: string | undefined;
 
 function pushUpdate(data: {
-  readonly state: "checking" | "available" | "manual" | "not-available" | "downloading" | "downloaded" | "error";
+  readonly state:
+    "idle" | "checking" | "available" | "manual" | "not-available" | "downloading" | "downloaded" | "error";
   readonly version?: string;
   readonly percent?: number;
   readonly message?: string;
@@ -315,6 +322,18 @@ void app.whenReady().then(() => {
         window === undefined ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options);
       return picked.canceled ? [] : picked.filePaths;
     },
+    pickHarnessFile: async () => {
+      const options = {
+        properties: ["openFile", "showHiddenFiles"] as const,
+        title: "选择本机工具（Squad 将运行选中的文件）",
+      };
+      const dialogOptions = { ...options, properties: [...options.properties] };
+      const picked =
+        window === undefined
+          ? await dialog.showOpenDialog(dialogOptions)
+          : await dialog.showOpenDialog(window, dialogOptions);
+      return picked.canceled ? null : (picked.filePaths[0] ?? null);
+    },
     openPath: (path) => shell.openPath(path),
     // Electron's own notifier: the same on Windows, macOS and Linux (2.x had
     // only osascript and notify-send, so Windows got nothing). Clicking one
@@ -385,8 +404,77 @@ void app.whenReady().then(() => {
       await shell.openExternal(macUpdateUrl);
     },
     prepareLocalUpdate: async () => {
-      if (!app.isPackaged || process.platform !== "win32") throw new Error("请在已安装的 Windows 版中使用本地更新。");
+      if (!app.isPackaged || (process.platform !== "win32" && process.platform !== "darwin"))
+        throw new Error("请在已安装的 macOS 或 Windows 版中使用本地更新。");
       if (updateBusy) throw new Error("更新正在处理中，请等待完成。");
+      if (process.platform === "darwin") {
+        pushUpdate({ state: "checking" });
+        let prepared: PreparedMacUpdate | undefined;
+        let launched = false;
+        try {
+          const options = {
+            title: "选择本地 Squad DMG 安装包",
+            properties: ["openFile" as const],
+            filters: [{ name: "Squad DMG", extensions: ["dmg"] }],
+          };
+          const picked =
+            window === undefined ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options);
+          const source = picked.filePaths[0];
+          if (picked.canceled || source === undefined) {
+            pushUpdate({ state: "idle" });
+            return;
+          }
+          const version = app.getVersion();
+          prepared = await prepareMacLocalUpdate({
+            source,
+            executable: process.execPath,
+            version,
+            arch: process.arch === "arm64" || app.runningUnderARM64Translation ? "arm64" : "x86_64",
+          });
+          const confirmation = {
+            type: "warning" as const,
+            buttons: ["取消", "退出并安装"],
+            defaultId: 0,
+            cancelId: 0,
+            message: `Squad ${version} → ${prepared.version}`,
+            detail: [
+              `安装包：${prepared.source}`,
+              `安装位置：${prepared.target}`,
+              prepared.team === null
+                ? "这是临时签名的本地测试包，签名不证明发布者身份。仅在确认来源时继续。"
+                : `签名团队：${prepared.team}。请确认安装包的来源。`,
+              "Squad 会停止当前席位、保留原应用并重新打开。不会更改用户数据。",
+            ].join("\n\n"),
+          };
+          const result =
+            window === undefined
+              ? await dialog.showMessageBox(confirmation)
+              : await dialog.showMessageBox(window, confirmation);
+          if (result.response !== 1) {
+            pushUpdate({ state: "idle" });
+            return;
+          }
+          const installedUpdate = prepared;
+          const helper = await launchMacReplacement(
+            installedUpdate,
+            process.pid,
+            join(process.resourcesPath, "squad-app-swap"),
+          );
+          helper.once("exit", (code) => {
+            if (code === 0) return;
+            pushUpdate({ state: "error", message: "Squad 未能及时退出，本地更新已取消。" });
+            void installedUpdate.discard().catch(() => undefined);
+          });
+          launched = true;
+          app.quit();
+          return;
+        } catch (error) {
+          pushUpdate({ state: "error", message: error instanceof Error ? error.message : String(error) });
+          throw error;
+        } finally {
+          if (!launched) await prepared?.discard().catch(() => undefined);
+        }
+      }
       const picked = await dialog.showOpenDialog({
         title: "选择本地 Squad 更新包（同目录需有 latest.yml）",
         properties: ["openFile"],
@@ -457,7 +545,18 @@ void app.whenReady().then(() => {
   });
 
   window = createWindow();
+  if (process.platform === "darwin") {
+    const loaded = new Promise<void>((resolve) => window?.webContents.once("did-finish-load", () => resolve()));
+    void macStartupAcknowledgement({ args: process.argv, executable: process.execPath, version: app.getVersion() })
+      .then(async (acknowledge) => {
+        if (acknowledge === undefined) return;
+        await loaded;
+        await acknowledge();
+      })
+      .catch((error: unknown) => console.warn("Could not acknowledge local update:", error));
+  }
   createTray(composed, dataDir);
+  void composed.checkHarnessesOnFirstStart().catch((error: unknown) => console.warn("Local harness preflight:", error));
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) window = createWindow();
   });

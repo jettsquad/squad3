@@ -135,7 +135,7 @@ export function App(): JSX.Element {
 
   return (
     <div className={`app ${leftOpen ? "" : "left-collapsed"}`} key={lang}>
-      <Startup teams={teams} ready={!load.busy} />
+      <Startup ready={!load.busy} />
       <div className="sidebar-toolbar">
         <button
           type="button"

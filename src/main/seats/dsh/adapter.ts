@@ -42,7 +42,7 @@ export interface DshAdapterOptions {
   /** The path set in Squad's settings, read at each start so a change reaches the next turn. */
   readonly configuredCommand?: (() => string | undefined) | undefined;
   /** The environment variable naming the dsh executable, when dsh is not on PATH. */
-  readonly binVariable?: string;
+  readonly binVariable?: string | false | undefined;
 }
 
 export function createDshAdapter(options: DshAdapterOptions): SeatAdapter {
@@ -50,7 +50,7 @@ export function createDshAdapter(options: DshAdapterOptions): SeatAdapter {
   const locate = (): ResolvedCommand => {
     // A blank setting is "not set": it must not hide the environment variable.
     const setting = (options.configuredCommand?.() ?? "").trim();
-    const configured = setting !== "" ? setting : (process.env[binVariable] ?? "").trim();
+    const configured = setting || (binVariable === false ? "" : (process.env[binVariable] ?? "").trim());
     try {
       return options.resolve(configured === "" ? "dsh" : configured);
     } catch (error) {
