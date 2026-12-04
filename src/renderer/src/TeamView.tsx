@@ -1,7 +1,7 @@
 /**
  * TeamView.tsx — one team: who is at the table, what was said, and the box you type into.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { applyMention, mentionCandidates, mentionDraftAt, type MentionDraft } from "../../shared/mention.ts";
 import type { SeatSummary, TeamSummary, TranscriptLine } from "../../shared/wire.ts";
 import { call, useAction, useTeamChanges } from "./api.ts";
@@ -31,6 +31,10 @@ import { t } from "./locale.ts";
 
 function seconds(ms: number | undefined): string {
   return ms === undefined ? "" : t("{n} 秒", { n: (ms / 1000).toFixed(1) });
+}
+
+function transcriptTop(scroller: HTMLElement): number {
+  return scroller.getBoundingClientRect().top + scroller.clientTop + parseFloat(getComputedStyle(scroller).paddingTop);
 }
 
 function usageText(line: TranscriptLine): string {
@@ -193,6 +197,7 @@ const Line = memo(function Line(props: {
   return (
     <div
       className={`msg ${line.kind} ${line.failed === true && line.cancelled !== true ? "failed" : ""} ${props.quoted ? "quoted" : ""}`}
+      data-question-seq={line.kind === "host" ? line.seq : undefined}
       style={props.color === undefined ? undefined : { borderLeftColor: props.color }}
     >
       <div className="who">
@@ -421,40 +426,87 @@ export function TeamView(props: {
     void bottom.current?.scrollIntoView({ block: "end" });
   }, [lastSeq]);
 
-  /** Where the reader is: whether there is anything above or below to jump to. */
   const scroller = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ atTop: true, atBottom: true });
-  const measure = (): void => {
+  const lastJump = useRef<{ seq: string; scrollTop: number } | undefined>(undefined);
+  const pendingQuestion = useRef<number | undefined>(undefined);
+  const [navigation, setNavigation] = useState({ previous: false, next: false });
+  const questionTargets = useCallback(() => {
     const el = scroller.current;
-    if (el === null) return;
-    setEdges({ atTop: el.scrollTop < 4, atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 4 });
-  };
-  useEffect(measure, [lines.length]);
+    if (el === null) return {};
+    const questions = Array.from(el.querySelectorAll<HTMLElement>("[data-question-seq]"));
+    const jump = lastJump.current;
+    const selected =
+      jump?.scrollTop === el.scrollTop
+        ? questions.findIndex((question) => question.dataset.questionSeq === jump.seq)
+        : -1;
+    if (selected >= 0) return { previous: questions[selected - 1], next: questions[selected + 1] };
 
-  /** To the very first line of the discussion: every earlier page is brought in first, not just the top of what is loaded. */
-  const toTop = async (): Promise<void> => {
+    const top = transcriptTop(el);
+    return {
+      previous: questions.findLast((question) => question.getBoundingClientRect().top < top - 1),
+      next: questions.find((question) => question.getBoundingClientRect().top > top + 1),
+    };
+  }, []);
+  const measure = useCallback((): void => {
+    const { previous, next } = questionTargets();
+    setNavigation((current) => {
+      const available = { previous: previous !== undefined, next: next !== undefined };
+      return current.previous === available.previous && current.next === available.next ? current : available;
+    });
+  }, [questionTargets]);
+  const goToQuestion = useCallback(
+    (question: HTMLElement): void => {
+      const el = scroller.current;
+      const seq = question.dataset.questionSeq;
+      if (el === null || seq === undefined) return;
+      const offset = question.getBoundingClientRect().top - transcriptTop(el);
+      el.scrollTo({ top: el.scrollTop + offset, behavior: "instant" });
+      // The last question can stay below the top when the browser runs out of scroll room.
+      lastJump.current = { seq, scrollTop: el.scrollTop };
+      measure();
+    },
+    [measure],
+  );
+  useLayoutEffect(() => {
+    const seq = pendingQuestion.current;
+    pendingQuestion.current = undefined;
+    const target =
+      seq === undefined ? null : scroller.current?.querySelector<HTMLElement>(`[data-question-seq="${seq}"]`);
+    if (target != null) goToQuestion(target);
+    else measure();
+  }, [lines, goToQuestion, measure]);
+
+  const previousQuestion = async (): Promise<void> => {
+    const { previous } = questionTargets();
+    if (previous !== undefined) {
+      goToQuestion(previous);
+      return;
+    }
     let first = lines[0]?.seq;
     let left = earlier;
+    let question: TranscriptLine | undefined;
     const gathered: TranscriptLine[] = [];
     const done = await load.run(async () => {
-      while (left > 0 && first !== undefined) {
-        const page = await call("teams.transcript", { teamId: team.teamId, beforeSeq: first, limit: 500 });
+      while (left > 0 && first !== undefined && question === undefined) {
+        const page = await call("teams.transcript", { teamId: team.teamId, beforeSeq: first });
+        left = page.earlier;
         if (page.lines.length === 0) break;
         gathered.unshift(...page.lines);
-        left = page.earlier;
+        question = page.lines.findLast((line) => line.kind === "host");
         first = page.lines[0]?.seq;
       }
       return true;
     });
     if (done === undefined) return;
+    setEarlier(left);
     if (gathered.length > 0) {
+      pendingQuestion.current = question?.seq;
       setOlder((current) => [...gathered, ...current]);
-      setEarlier(left);
     }
-    requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0 }));
   };
-  const toBottom = (): void => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  const nextQuestion = (): void => {
+    const { next } = questionTargets();
+    if (next !== undefined) goToQuestion(next);
   };
 
   const loadEarlier = async (): Promise<void> => {
@@ -611,23 +663,22 @@ export function TeamView(props: {
             {designer?.designer === true && <RedraftPlan team={team} />}
             <div ref={bottom} />
           </div>
-          {/* Bottom-right of the discussion: to its first line, or to its newest. */}
           <div className="jump">
             <button
               type="button"
-              title={t("到最上面（从第一条开始）")}
-              aria-label={t("到最上面（从第一条开始）")}
-              disabled={(edges.atTop && earlier === 0) || load.busy}
-              onClick={() => void toTop()}
+              title={t("跳到上一条提问")}
+              aria-label={t("跳到上一条提问")}
+              disabled={(!navigation.previous && earlier === 0) || load.busy}
+              onClick={() => void previousQuestion()}
             >
               ↑
             </button>
             <button
               type="button"
-              title={t("到最下面（最新的一条）")}
-              aria-label={t("到最下面（最新的一条）")}
-              disabled={edges.atBottom}
-              onClick={toBottom}
+              title={t("跳到下一条提问")}
+              aria-label={t("跳到下一条提问")}
+              disabled={!navigation.next || load.busy}
+              onClick={nextQuestion}
             >
               ↓
             </button>

@@ -310,8 +310,8 @@ export const EN: Readonly<Record<string, string>> = {
   恢复默认: "Reset",
   "整个窗口里的字一起变大变小：对话、标题、左栏和按钮。":
     "Everything in the window grows or shrinks together: the discussion, titles, sidebar and buttons.",
-  "到最上面（从第一条开始）": "To the top (from the first line)",
-  "到最下面（最新的一条）": "To the bottom (the newest line)",
+  "跳到上一条提问": "Jump to previous question",
+  "跳到下一条提问": "Jump to next question",
   "归档的团队和会话不在左栏里，记录还在磁盘上。恢复就回到左栏，接着用；删除是永久的，找不回来。":
     "Archived teams and sessions are off the sidebar; their records are still on disk. Restore puts them back to carry on; delete is permanent.",
   "没有归档的团队或会话。": "Nothing archived.",
