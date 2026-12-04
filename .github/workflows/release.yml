@@ -42,9 +42,15 @@ jobs:
           SQUAD_DEVICE_GATEWAY: ${{ vars.SQUAD_DEVICE_GATEWAY }}
         run: node -e "if (!/^[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}:[0-9a-f]{64}$/.test(process.env.SQUAD_DEVICE_GATEWAY || '')) throw Error('Set the SQUAD_DEVICE_GATEWAY repository variable before releasing')"
       - name: Build installer
+        if: runner.os == 'Windows'
         env:
           SQUAD_DEVICE_GATEWAY: ${{ vars.SQUAD_DEVICE_GATEWAY }}
         run: npm run ${{ matrix.script }} -- --publish never
+      - name: Build macOS installer with ad-hoc signature
+        if: runner.os == 'macOS'
+        env:
+          SQUAD_DEVICE_GATEWAY: ${{ vars.SQUAD_DEVICE_GATEWAY }}
+        run: npm run ${{ matrix.script }} -- --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
       - name: Verify default cloud endpoint is bundled
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -56,7 +62,12 @@ jobs:
         run: Copy-Item release/latest.yml release/dev.yml
       - name: Verify disk image
         if: runner.os == 'macOS'
-        run: hdiutil verify release/*.dmg
+        run: |
+          hdiutil verify release/*.dmg
+          for app in release/mac*/Squad.app; do
+            test -x "$app/Contents/Resources/squad-app-swap"
+            codesign --verify --deep --strict "$app"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: squad-${{ matrix.platform }}
@@ -97,5 +108,7 @@ jobs:
             note=$'连接库只配置推理来源。Agent 库可独立选择推理连接和本机 Harness，现有配置会保留。Octopus 目前仍通过本机 Codex Harness 执行工具。\n\n'"$note"
           elif [[ "$GITHUB_REF_NAME" == "v3.0.0-dev.11" ]]; then
             note=$'会话发言显示日期和时间；侧栏可同时展开多个团队的会话；Agent 运行状态移到右侧栏，避免顶部状态变化挤动对话区。\n\n'"$note"
+          elif [[ "$GITHUB_REF_NAME" == "v3.0.0-dev.12" ]]; then
+            note=$'新增 macOS 本地 DMG 更新、自动发现本机 Codex / Claude Code / DeepSeek Harness，并修复云端 SSH 主机密钥路径包含空格的问题。\n\nWindows x64 支持应用内更新。从旧版 Mac 首次升级请按芯片选择 DMG 手动安装；后续可从设置选择兼容的本地 DMG。Mac 安装包采用临时签名，未公证。'
           fi
           gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --notes "$note" "${flags[@]}"
