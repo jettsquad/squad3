@@ -10,6 +10,7 @@
   --accent: #185fa5;
   --accent-bg: #e6f1fb;
   --ok: #0f6e56;
+  --working: #bb5a16;
   --warn: #854f0b;
   --warn-bg: #faeeda;
   --danger: #a32d2d;
@@ -33,6 +34,7 @@
     --accent: #e0a94a;
     --accent-bg: rgba(224, 169, 74, 0.13);
     --ok: #7cc68a;
+    --working: #ed9a55;
     --warn: #e9be6a;
     --warn-bg: rgba(233, 190, 106, 0.12);
     --danger: #ef8a7c;
@@ -225,8 +227,21 @@ textarea {
   background: var(--text-3);
 }
 
-.dot.busy {
+.dot.working {
+  background: var(--working);
+}
+
+.dot.unread {
   background: var(--ok);
+}
+
+.dot.attention {
+  background: var(--danger);
+}
+
+.team-name .count.unread-count {
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
 }
 
 .main {

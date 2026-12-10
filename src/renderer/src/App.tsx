@@ -30,6 +30,46 @@ type Selection =
   | { readonly kind: "inbox" }
   | { readonly kind: "none" };
 
+const READ_RESULTS_KEY = "squad.sidebar.read-results";
+
+function loadReadResults(): ReadonlyMap<string, number> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(READ_RESULTS_KEY) ?? "{}");
+    if (saved === null || typeof saved !== "object" || Array.isArray(saved)) return new Map();
+    return new Map(
+      Object.entries(saved).flatMap(([id, seq]) => (Number.isSafeInteger(seq) && seq > 0 ? [[id, seq]] : [])),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function sessionStatus(team: TeamSummary, readSeq: number) {
+  return {
+    working: team.busy || team.commands.some((command) => command.state === "queued" || command.state === "running"),
+    attention:
+      (team.latestFailureSeq ?? 0) > readSeq ||
+      team.commands.some((command) => command.state === "interrupted") ||
+      team.agenda.draft !== undefined ||
+      team.agenda.confirmed?.standing === "deciding",
+    unread: (team.latestResultSeq ?? 0) > readSeq,
+  };
+}
+
+function statusTone(working: boolean, attention: boolean, unread: boolean): string {
+  if (working) return "working";
+  if (attention) return "attention";
+  return unread ? "unread" : "idle";
+}
+
+function statusLabel(working: boolean, attention: boolean, unread: boolean, unreadCount?: number): string {
+  const parts: string[] = [];
+  if (working) parts.push(t("Agent 工作中"));
+  if (attention) parts.push(t("失败或需要你介入"));
+  if (unread) parts.push(unreadCount === undefined ? t("有新结果未读") : t("{n} 个会话有未读结果", { n: unreadCount }));
+  return parts.length === 0 ? t("空闲") : parts.join(" · ");
+}
+
 export function App(): JSX.Element {
   const [leftOpen, setLeftOpen] = useState(() => localStorage.getItem("squad.sidebar.left") !== "closed");
   const [rightOpen, setRightOpen] = useState(() => localStorage.getItem("squad.sidebar.right") !== "closed");
@@ -38,6 +78,13 @@ export function App(): JSX.Element {
   const [problems, setProblems] = useState<readonly string[]>([]);
   const [selection, setSelection] = useState<Selection>({ kind: "none" });
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const [readResults, setReadResults] = useState(loadReadResults);
+  const markResultRead = useCallback((teamId: string, seq: number) => {
+    setReadResults((current) => (seq > (current.get(teamId) ?? 0) ? new Map(current).set(teamId, seq) : current));
+  }, []);
+  useEffect(() => {
+    localStorage.setItem(READ_RESULTS_KEY, JSON.stringify(Object.fromEntries(readResults)));
+  }, [readResults]);
   const load = useAction();
   const reorder = useAction();
   const openSession = useAction();
@@ -183,6 +230,15 @@ export function App(): JSX.Element {
             if (lead === undefined) return null;
             const active = currentGroup === lead.groupId;
             const open = expandedGroups.has(lead.groupId);
+            const statuses = sessions.map((session) => ({
+              session,
+              ...sessionStatus(session, readResults.get(session.teamId) ?? 0),
+            }));
+            const working = statuses.some((status) => status.working);
+            const attention = statuses.some((status) => status.attention);
+            const unread = statuses.filter((status) => status.unread).length;
+            const showUnreadCount = !open && working && unread > 0;
+            const groupLabel = `${lead.displayName} · ${statusLabel(working, attention, unread > 0, unread)}`;
             const sessionListId = `team-sessions-${lead.groupId}`;
             const toggleLabel = t(open ? "收起「{name}」的会话" : "展开「{name}」的会话", { name: lead.displayName });
             return (
@@ -191,7 +247,8 @@ export function App(): JSX.Element {
                   <button
                     type="button"
                     className="team-name"
-                    title={lead.displayName}
+                    title={groupLabel}
+                    aria-label={groupLabel}
                     onClick={() => {
                       expandGroup(lead.groupId);
                       // Back to the session last open in this team, else its newest.
@@ -200,9 +257,15 @@ export function App(): JSX.Element {
                       setSelection({ kind: "team", teamId: target.teamId });
                     }}
                   >
-                    <span className={`dot ${sessions.some((one) => one.busy) ? "busy" : ""}`} />
+                    <span className={`dot ${statusTone(working, attention, unread > 0)}`} aria-hidden="true" />
                     <span className="name">{lead.displayName}</span>
-                    {sessions.length > 1 && !open && <span className="count">{sessions.length}</span>}
+                    {showUnreadCount ? (
+                      <span className="count unread-count" aria-label={t("{n} 个会话有未读结果", { n: unread })}>
+                        {unread}
+                      </span>
+                    ) : (
+                      sessions.length > 1 && !open && <span className="count">{sessions.length}</span>
+                    )}
                   </button>
                   {active && open && groups.length > 1 && (
                     <span className="order">
@@ -246,19 +309,23 @@ export function App(): JSX.Element {
                   </button>
                 </div>
                 <div className="session-list" id={sessionListId} hidden={!open}>
-                  {sessions.map((session) => (
-                    <button
-                      type="button"
-                      key={session.teamId}
-                      className={`team-item session ${current?.teamId === session.teamId ? "selected" : ""}`}
-                      aria-current={currentSession === session.teamId ? "true" : undefined}
-                      title={session.sessionLabel}
-                      onClick={() => setSelection({ kind: "team", teamId: session.teamId })}
-                    >
-                      <span className={`dot ${session.busy ? "busy" : ""}`} />
-                      <span className="name">{session.sessionLabel}</span>
-                    </button>
-                  ))}
+                  {statuses.map(({ session, working, attention, unread }) => {
+                    const label = `${session.sessionLabel} · ${statusLabel(working, attention, unread)}`;
+                    return (
+                      <button
+                        type="button"
+                        key={session.teamId}
+                        className={`team-item session ${current?.teamId === session.teamId ? "selected" : ""}`}
+                        aria-current={currentSession === session.teamId ? "true" : undefined}
+                        title={label}
+                        aria-label={label}
+                        onClick={() => setSelection({ kind: "team", teamId: session.teamId })}
+                      >
+                        <span className={`dot ${statusTone(working, attention, unread)}`} aria-hidden="true" />
+                        <span className="name">{session.sessionLabel}</span>
+                      </button>
+                    );
+                  })}
                   <button
                     type="button"
                     className="team-item session add"
@@ -336,6 +403,7 @@ export function App(): JSX.Element {
           team={current}
           teams={teams}
           detailsOpen={rightOpen}
+          onResultRead={markResultRead}
           onSelect={(teamId, note) => setSelection({ kind: "team", teamId, note })}
           arrivalNote={selection.kind === "team" ? selection.note : undefined}
           onDisbanded={() => void refresh().then(() => setSelection({ kind: "none" }))}

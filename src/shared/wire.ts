@@ -193,6 +193,8 @@ const teamSummary = z.object({
   hostDisplayName: z.string(),
   seats: z.array(seatSummary),
   busy: z.boolean(),
+  latestResultSeq: z.number().optional(),
+  latestFailureSeq: z.number().optional(),
   usage: usageTotals,
   /** Open and interrupted commands: what can be stopped or sent again. */
   commands: z.array(commandView),

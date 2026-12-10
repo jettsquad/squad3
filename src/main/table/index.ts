@@ -1017,6 +1017,28 @@ export function createTable(deps: TableDeps): Table {
     })),
   });
 
+  const resultSummaries = new WeakMap<
+    readonly TeamLogEvent[],
+    { scanned: number; latestResultSeq?: number; latestFailureSeq?: number }
+  >();
+  const resultSummary = (teamId: string): Pick<TeamSummary, "latestResultSeq" | "latestFailureSeq"> => {
+    // TeamLog appends to this in-memory array. A status refresh only needs the new events.
+    const events = logOf(teamId).read();
+    let cached = resultSummaries.get(events);
+    if (cached === undefined) {
+      cached = { scanned: 0 };
+      resultSummaries.set(events, cached);
+    }
+    for (const event of events.slice(cached.scanned)) {
+      if (event.type !== "seat/reply" || event.cancelled) continue;
+      cached.latestResultSeq = event.seq;
+      if (event.failed) cached.latestFailureSeq = event.seq;
+    }
+    cached.scanned = events.length;
+    const { latestResultSeq, latestFailureSeq } = cached;
+    return { latestResultSeq, latestFailureSeq };
+  };
+
   const summary = (team: TeamRecord): TeamSummary => {
     const runtime = runtimeOf(team.teamId);
     const sessions = sessionsOf(team);
@@ -1053,6 +1075,7 @@ export function createTable(deps: TableDeps): Table {
         ...seatConfig(seat),
       })),
       busy: runtime.roundsInFlight > 0 || runtime.preparing || runtime.agenda !== undefined,
+      ...resultSummary(team.teamId),
       usage: team.usage,
       prompts: promptsView(team.prompts ?? EMPTY_TEAM_PROMPTS),
       agenda: agendaView(team, runtime),

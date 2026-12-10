@@ -198,6 +198,7 @@ const Line = memo(function Line(props: {
     <div
       className={`msg ${line.kind} ${line.failed === true && line.cancelled !== true ? "failed" : ""} ${props.quoted ? "quoted" : ""}`}
       data-question-seq={line.kind === "host" ? line.seq : undefined}
+      data-result-seq={line.kind === "seat" ? line.seq : undefined}
       style={props.color === undefined ? undefined : { borderLeftColor: props.color }}
     >
       <div className="who">
@@ -362,6 +363,7 @@ export function TeamView(props: {
   readonly team: TeamSummary;
   readonly teams: readonly TeamSummary[];
   readonly detailsOpen: boolean;
+  readonly onResultRead: (teamId: string, seq: number) => void;
   /** Switch teams; `note` is shown on arrival (a slash command's answer about the team it switched to). */
   readonly onSelect: (teamId: string, note?: string) => void;
   /** Shown when this view opens: what the command that brought us here said. */
@@ -418,15 +420,46 @@ export function TeamView(props: {
   // redraw while the person types.
   const lines = useMemo(() => [...older, ...recent], [older, recent]);
   const lastSeq = recent.at(-1)?.seq;
+  const followingLatest = useRef(true);
   useEffect(() => {
     // Only when something new arrived at the END: bringing back an earlier
     // page must not throw the reader to the bottom.
     // A block body: since Chromium 152 `scrollIntoView()` returns a Promise,
     // and an expression-bodied effect would hand it to React as a cleanup.
-    void bottom.current?.scrollIntoView({ block: "end" });
+    if (followingLatest.current) void bottom.current?.scrollIntoView({ block: "end" });
   }, [lastSeq]);
 
   const scroller = useRef<HTMLDivElement>(null);
+  const resultSeq = team.latestResultSeq;
+  const resultIsLoaded = resultSeq !== undefined && lines.some((line) => line.seq === resultSeq);
+  const onResultRead = props.onResultRead;
+  useEffect(() => {
+    const viewport = scroller.current;
+    if (viewport === null || !resultIsLoaded || resultSeq === undefined) return;
+    const result = viewport.querySelector<HTMLElement>(`[data-result-seq="${resultSeq}"]`);
+    if (result === null) return;
+
+    const markIfVisible = (): void => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      const bounds = result.getBoundingClientRect();
+      const clip = viewport.getBoundingClientRect();
+      if (
+        Math.min(bounds.bottom, clip.bottom, window.innerHeight) > Math.max(bounds.top, clip.top, 0) &&
+        Math.min(bounds.right, clip.right, window.innerWidth) > Math.max(bounds.left, clip.left, 0)
+      ) {
+        onResultRead(team.teamId, resultSeq);
+      }
+    };
+    const observer = new IntersectionObserver(markIfVisible, { root: viewport });
+    observer.observe(result);
+    window.addEventListener("focus", markIfVisible);
+    document.addEventListener("visibilitychange", markIfVisible);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("focus", markIfVisible);
+      document.removeEventListener("visibilitychange", markIfVisible);
+    };
+  }, [resultIsLoaded, resultSeq, onResultRead, team.teamId]);
   const lastJump = useRef<{ seq: string; scrollTop: number } | undefined>(undefined);
   const pendingQuestion = useRef<number | undefined>(undefined);
   const [navigation, setNavigation] = useState({ previous: false, next: false });
@@ -630,7 +663,15 @@ export function TeamView(props: {
         </div>
 
         <div className="transcript-wrap">
-          <div className="transcript" ref={scroller} onScroll={measure}>
+          <div
+            className="transcript"
+            ref={scroller}
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              followingLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
+              measure();
+            }}
+          >
             {load.error !== undefined && <div className="error">{load.error}</div>}
             {lines.length === 0 && load.error === undefined && (
               <div className="muted">{t("还没有讨论。在下面写一句话发给团队；用 @名字 只问其中几位。")}</div>

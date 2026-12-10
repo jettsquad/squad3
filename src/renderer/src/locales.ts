@@ -6,6 +6,10 @@
  * Chinese — see `t` in locale.ts.
  */
 export const EN: Readonly<Record<string, string>> = {
+  "Agent 工作中": "Agent working",
+  失败或需要你介入: "Failed or needs your attention",
+  有新结果未读: "Unread results",
+  "{n} 个会话有未读结果": "{n} conversations with unread results",
   "发现新版本 {version}，下载 DMG 后可手动安装。": "Version {version} is available. Download the DMG to install it.",
   "下载 macOS 更新": "Download macOS update",
   "检查后可下载适合此 Mac 的安装包。": "Check for and download an installer for this Mac.",
