@@ -23,7 +23,7 @@ import {
 import type { SeatAdapter, SeatRequest } from "../types.ts";
 import { buildCodexArgv, isCodexMode } from "./argv.ts";
 import { codexTracker } from "./doing.ts";
-import { readCodexStream } from "./stream.ts";
+import { readCodexStream, watchCodexCompletion } from "./stream.ts";
 
 /** The documented safe combination, and what a person means by "let it work". */
 const DEFAULT_MODE = "workspace" as const;
@@ -98,6 +98,7 @@ export function createCodexAdapter(resolve: (name: string) => ResolvedCommand): 
           ...(request.connection?.env ?? {}),
         },
         parse: (stdout) => readCodexStream(stdout),
+        completion: watchCodexCompletion,
         tracker: codexTracker,
         limits: SEAT_SILENCE_LIMITS,
         signal: request.signal,

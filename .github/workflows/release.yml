@@ -110,5 +110,7 @@ jobs:
             note=$'会话发言显示日期和时间；侧栏可同时展开多个团队的会话；Agent 运行状态移到右侧栏，避免顶部状态变化挤动对话区。\n\n'"$note"
           elif [[ "$GITHUB_REF_NAME" == "v3.0.0-dev.12" ]]; then
             note=$'新增 macOS 本地 DMG 更新、自动发现本机 Codex / Claude Code / DeepSeek Harness，并修复云端 SSH 主机密钥路径包含空格的问题。\n\nWindows x64 支持应用内更新。从旧版 Mac 首次升级请按芯片选择 DMG 手动安装；后续可从设置选择兼容的本地 DMG。Mac 安装包采用临时签名，未公证。'
+          elif [[ "$GITHUB_REF_NAME" == "v3.0.0-dev.15" ]]; then
+            note=$'修复本机 Codex 席位：收到最终回复和回合完成事件后立即保存并结束指令，即使后台程序仍占用输出管道。\n\n'"$note"
           fi
           gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --notes "$note" "${flags[@]}"

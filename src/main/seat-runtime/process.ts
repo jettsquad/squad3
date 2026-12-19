@@ -84,6 +84,8 @@ export interface RunningChild {
   readonly done: Promise<ChildExit & { readonly spawnError?: string | undefined }>;
   /** Kill the process and everything it started. Safe to call more than once. */
   terminate(): void;
+  /** Give a completed CLI time to exit, then release its streams without stopping background tools. */
+  releaseAfterCompletion(): void;
 }
 
 const DEFAULT_MAX_STDOUT = 8 * 1024 * 1024;
@@ -176,6 +178,15 @@ export function startChild(spec: ChildSpec): RunningChild {
       if (terminated) return;
       terminated = true;
       killTree(child);
+    },
+    releaseAfterCompletion: () => {
+      const timer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+      }, 3_000);
+      timer.unref();
+      void done.then(() => clearTimeout(timer));
     },
   };
 }

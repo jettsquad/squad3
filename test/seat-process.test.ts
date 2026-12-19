@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { startChild, TailBuffer } from "../src/main/seat-runtime/process.ts";
 import { runCliSeat } from "../src/main/seat-runtime/run.ts";
+import { readCodexStream, watchCodexCompletion } from "../src/main/seats/codex/stream.ts";
 
 const node = { file: process.execPath, prefixArgs: [] as string[] };
 
@@ -104,6 +105,64 @@ describe("startChild", () => {
 
 describe("runCliSeat", () => {
   const limits = { idleMs: 60_000, firstOutputMs: 60_000, pollMs: 200 };
+
+  it("settles a completed Codex answer while a background process still holds the pipes", async () => {
+    const lines = [
+      { type: "thread.started", thread_id: "resume-me" },
+      { type: "turn.started" },
+      { type: "item.completed", item: { type: "agent_message", text: "进度" } },
+      { type: "item.completed", item: { type: "agent_message", text: "最终答复" } },
+      { type: "turn.completed", usage: { input_tokens: 8, cached_input_tokens: 3, output_tokens: 2 } },
+    ].map((item) => JSON.stringify(item) + "\n");
+    const script = `
+      const child = require('node:child_process').spawn(process.execPath,
+        ['-e', 'setTimeout(()=>{},5000)'], {stdio:['ignore','inherit','inherit']});
+      child.unref();
+      const lines = ${JSON.stringify(lines)};
+      process.stdout.write(lines.slice(0, -1).join('') + lines.at(-1).slice(0, 10));
+      setTimeout(() => process.stdout.write(lines.at(-1).slice(10)), 100);
+    `;
+    const run = runCliSeat({
+      who: "Codex",
+      command: node,
+      args: ["-e", script],
+      stdin: "x",
+      cwd: tmpdir(),
+      env: process.env,
+      limits,
+      parse: readCodexStream,
+      completion: watchCodexCompletion,
+    });
+    const result = await run.result;
+    expect(result).toMatchObject({
+      text: "最终答复",
+      failed: false,
+      cancelled: false,
+      exitCode: null,
+      sessionId: "resume-me",
+      usage: { inputTokens: 5, cacheReadTokens: 3, outputTokens: 2 },
+    });
+    expect(result.durationMs).toBeLessThan(4_500);
+  }, 10_000);
+
+  it("does not report a Codex progress message as a completed turn", async () => {
+    const run = runCliSeat({
+      who: "Codex",
+      command: node,
+      args: [
+        "-e",
+        `console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'进度'}}));
+        setTimeout(() => process.exitCode = 1, 150)`,
+      ],
+      stdin: "x",
+      cwd: tmpdir(),
+      env: process.env,
+      limits,
+      parse: readCodexStream,
+      completion: watchCodexCompletion,
+    });
+    expect(await run.result).toMatchObject({ text: "进度", failed: true, exitCode: 1 });
+  });
 
   it("never rejects: a missing folder is a failed seat that names the folder", async () => {
     const run = runCliSeat({

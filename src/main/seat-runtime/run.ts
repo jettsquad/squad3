@@ -11,7 +11,7 @@
  * arguments they build, and how they read the output back. The parts they
  * DON'T differ in are the parts easy to get subtly wrong and hard to notice:
  * the run contract, cancellation reaching the child, the silence watchdog,
- * and reading collected output once after exit. Three copies would drift.
+ * and collecting output. Three copies would drift.
  */
 import { statSync } from "node:fs";
 import type { SeatUsage } from "../../shared/seat-usage.ts";
@@ -83,6 +83,8 @@ export interface CliSeatSpec {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly parse: (stdout: string, stderr: string) => SeatOutcome;
+  /** Optional protocol-level completion, independent of process exit. */
+  readonly completion?: ((complete: () => void) => (chunk: string) => void) | undefined;
   readonly limits: SilenceLimits;
   readonly signal?: AbortSignal | undefined;
   readonly onActivity?: ((activity: SeatActivity) => void) | undefined;
@@ -212,7 +214,34 @@ export function runCliSeat(spec: CliSeatSpec): SeatRun {
           },
     );
     try {
-      const exit = await running.done;
+      const completion = spec.completion;
+      const logicalEnd = new Promise<SeatOutcome>((resolve) => {
+        if (completion === undefined) return;
+        running.onStdout(
+          completion(() => {
+            if (cancelled || silence !== undefined) return;
+            const outcome = spec.parse(running.stdout.value, running.stderr.value);
+            if (!outcome.failed && outcome.text.trim() !== "") resolve(outcome);
+          }),
+        );
+      });
+      const end = await Promise.race([
+        running.done.then((exit) => ({ kind: "exit" as const, exit })),
+        logicalEnd.then((outcome) => ({ kind: "completed" as const, outcome })),
+      ]);
+      if (end.kind === "completed") {
+        running.releaseAfterCompletion();
+        return {
+          text: end.outcome.text,
+          usage: end.outcome.usage,
+          sessionId: end.outcome.sessionId,
+          failed: false,
+          cancelled: false,
+          exitCode: null,
+          durationMs: Date.now() - startedAt,
+        };
+      }
+      const { exit } = end;
       if (exit.spawnError !== undefined) {
         return failed(`⚠️ ${spec.who}：没能启动「${spec.command.file}」：${exit.spawnError}`, startedAt);
       }

@@ -13,6 +13,20 @@
  * failure `stripReasoning` exists to undo on the other backend.
  */
 import type { SeatUsage } from "../../../shared/index.ts";
+import { jsonLineFeeder } from "../../seat-runtime/index.ts";
+
+/** An intermediate status message alone is not a finished reply. */
+export function watchCodexCompletion(complete: () => void): (chunk: string) => void {
+  let answer = false;
+  return jsonLineFeeder((event) => {
+    if (event["type"] === "turn.started") answer = false;
+    if (event["type"] === "item.completed") {
+      const item = event["item"] as CodexEvent["item"];
+      if (item?.type === "agent_message") answer = typeof item.text === "string" && item.text.trim() !== "";
+    }
+    if (event["type"] === "turn.completed" && answer) complete();
+  });
+}
 
 export interface CodexOutcome {
   readonly text: string;
